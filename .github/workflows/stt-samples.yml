@@ -19,12 +19,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: '20'
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
+      - uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990
+      - name: Set up Python 3.12
+        run: |
+          uv venv --python 3.12 --python-preference only-managed "$RUNNER_TEMP/python"
+          printf '%s\n' "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
       - run: node --test stt/js/stream_shutdown.test.js
       - run: python -m unittest discover -s stt/python -p 'test_*.py'
