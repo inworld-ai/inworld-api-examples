@@ -159,7 +159,7 @@ class BaseTTSProviderNode extends CustomNode {
 // Specific TTS Provider Nodes that reuse existing services
 class CartesiaTTSNode extends BaseTTSProviderNode {
   constructor(config, sharedAudioManager, sessionManager) {
-    super(config, 'Cartesia', CartesiaService, 'sonic-english', sharedAudioManager, sessionManager);
+    super(config, 'Cartesia', CartesiaService, 'sonic-3', sharedAudioManager, sessionManager);
   }
 
   getVoiceUsed() {
