@@ -172,7 +172,7 @@ async def conversation(browser, args, api_key: str):
         """Translate the scripted reply; the page puts the result in its text box."""
         try:
             text = await asyncio.to_thread(translation.translate, request.get("text", ""),
-                                           request.get("language", ""), api_key, args.llm_model)
+                                           request.get("language", ""), api_key, args.translation_model)
             await send({"type": "translation", "text": text})
         except Exception as e:
             await send({"type": "translation", "error": f"Translation failed: {e}"})
@@ -238,7 +238,9 @@ async def main():
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--model-id", default="inworld-tts-2", help="TTS model (default: inworld-tts-2)")
     parser.add_argument("--llm-model", default=replies.DEFAULT_LLM_MODEL,
-                        help=f"LLM for live replies and translation, through the Inworld Router (default: {replies.DEFAULT_LLM_MODEL})")
+                        help=f"LLM for live replies, through the Inworld Router (default: {replies.DEFAULT_LLM_MODEL})")
+    parser.add_argument("--translation-model", default=translation.DEFAULT_MODEL,
+                        help=f"LLM for translation, through the Inworld Router (default: {translation.DEFAULT_MODEL})")
     parser.add_argument("--tts-url", default=base.WEBSOCKET_URL, help="TTS WebSocket endpoint")
     args = parser.parse_args()
 

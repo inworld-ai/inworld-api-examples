@@ -12,6 +12,8 @@ import requests
 
 import replies
 
+DEFAULT_MODEL = "auto"  # the Router picks the LLM
+
 # What the page offers. inworld-tts-2 accepts many more: add any code listed in
 # https://docs.inworld.ai/tts/capabilities/multilingual
 LANGUAGES = {
@@ -48,7 +50,7 @@ LANG_TAG_RE = re.compile(r"</?lang\b[^>]*>", re.IGNORECASE)
 MARKUP_RE = re.compile(r"<verbatim>.*?</verbatim>|\[[^\]]*\]", re.IGNORECASE | re.DOTALL)
 
 
-def translate(text: str, language: str, api_key: str, model: str = replies.DEFAULT_LLM_MODEL) -> str:
+def translate(text: str, language: str, api_key: str, model: str = DEFAULT_MODEL) -> str:
     """Return text translated into language, a code in LANGUAGES, inside the
     tag of the language to speak. Steering instructions and verbatim spans are kept."""
     if language not in LANGUAGES:
