@@ -169,13 +169,14 @@ async def conversation(browser, args, api_key: str):
                 remember(record, turn.heard(turn.audio_seconds))
 
     async def translate(request: dict):
-        """Translate the scripted reply; the page puts the result in its text box."""
+        """Translate a scripted reply; the page then asks to say the result."""
+        result = {"type": "translation", "id": request.get("id")}
         try:
             text = await asyncio.to_thread(translation.translate, request.get("text", ""),
                                            request.get("language", ""), api_key, args.translation_model)
-            await send({"type": "translation", "text": text})
+            await send({**result, "text": text})
         except Exception as e:
-            await send({"type": "translation", "error": f"Translation failed: {e}"})
+            await send({**result, "error": f"Translation failed: {e}"})
 
     def remember(record: dict, text: str):
         """Keep the reply in the history as far as the user heard it."""

@@ -49,9 +49,6 @@
   #conversation-context { min-height: 80px; }
   .link { border: 0; background: none; padding: 0; color: var(--accent); font-size: 13px; }
   .ghost { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; padding: 8px 12px; }
-  .row { display: flex; gap: 8px; }
-  .row select { flex: 1; min-width: 0; }
-  .ghost:disabled { opacity: 0.5; cursor: default; }
   .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
   [hidden] { display: none !important; }
 
@@ -162,10 +159,9 @@
           <textarea id="script-text" spellcheck="false"></textarea>
         </div>
         <div class="field">
-          <label for="language">Translate to <button type="button" class="link" id="undo-translation" hidden>Undo</button></label>
-          <div class="row"><select id="language"></select><button type="button" class="ghost" id="translate" disabled>Translate</button></div>
+          <label for="language">Translate to</label>
+          <select id="language"><option value="">Don't translate</option></select>
         </div>
-        <p class="hint" id="translate-status" role="status" hidden></p>
         <p class="hint">The same tokens every run, with an LLM's timing. Edit the text to script your own reply.</p>
       </div>
       <div class="field">
@@ -236,7 +232,7 @@ let source = store.get("source") || "scripted";
 if (OPTIONS.system_prompts[store.get("preset")]) $("preset").value = store.get("preset");
 $("prompt").value = store.get("prompt") || preset().prompt;
 $("voice").value = store.get("voice") || "Sarah";
-$("language").value = OPTIONS.languages[store.get("language")] ? store.get("language") : "es-MX";
+$("language").value = OPTIONS.languages[store.get("language")] ? store.get("language") : "";
 
 const contextKey = () => `conversation-context:${source}:${$(source === "live" ? "preset" : "script").value}`;
 const defaultContext = () => (source === "live" ? preset() : OPTIONS.scripts[$("script").value]).conversation_context ?? "This is an English conversation.";
@@ -260,39 +256,6 @@ $("reset-context").onclick = () => {
   store.set(contextKey(), $("conversation-context").value);
 };
 
-// Translate the reply text in place; then send it like any other script.
-let translating = null; // the text being translated
-let untranslated = "";  // what Undo restores
-function translateStatus(message, canUndo = false) {
-  $("translate-status").textContent = message;
-  $("translate-status").hidden = !message;
-  $("undo-translation").hidden = !canUndo;
-}
-$("language").onchange = () => store.set("language", $("language").value);
-$("translate").onclick = () => {
-  if (!$("script-text").value.trim()) { $("script-text").focus(); return; }
-  translating = $("script-text").value;
-  $("translate").disabled = true;
-  translateStatus("Translating…");
-  send({ type: "translate", text: translating, language: $("language").value });
-};
-$("undo-translation").onclick = () => {
-  $("script-text").value = untranslated;
-  saveOwnScript();
-  translateStatus("");
-};
-function translated(m) {
-  const original = translating;
-  translating = null;
-  $("translate").disabled = false;
-  if ($("script-text").value !== original) return translateStatus("The text changed, so its translation was dropped.");
-  if (m.error) return translateStatus(m.error);
-  untranslated = original;
-  $("script-text").value = m.text;
-  saveOwnScript();
-  translateStatus("Translated. Check the text, then send a message to hear it.", true);
-}
-
 function setSource(value) {
   source = value;
   store.set("source", value);
@@ -302,13 +265,12 @@ function setSource(value) {
   $("text").value = value === "live" ? preset().suggestion : OPTIONS.scripts[$("script").value].prompt;
   $("script-text").value = OPTIONS.scripts[$("script").value].reply;
   loadConversationContext();
-  if (translating === null) translateStatus("");
   autosize();
 }
 document.querySelectorAll("[data-source]").forEach((b) => b.onclick = () => setSource(b.dataset.source));
 $("script").onchange = () => { store.set("script", $("script").value); setSource("scripted"); };
 // Editing either scripted field preserves both values as your own script.
-$("script-text").oninput = () => { saveOwnScript(); if (translating === null) translateStatus(""); };
+$("script-text").oninput = saveOwnScript;
 $("reset-prompt").onclick = () => { $("prompt").value = preset().prompt; store.set("prompt", ""); };
 $("preset").onchange = () => {
   store.set("preset", $("preset").value);
@@ -320,8 +282,9 @@ $("prompt").oninput = () => store.set("prompt", $("prompt").value);
 // Open the TTS connection for the chosen mode before the first message.
 const connect = () => send({ type: "connect", guide: guide() });
 $("send").disabled = true; // until the page's connection to the server is open
-ws.onopen = () => { $("send").disabled = $("translate").disabled = false; connect(); };
+ws.onopen = () => { $("send").disabled = false; connect(); };
 $("voice").oninput = () => store.set("voice", $("voice").value);
+$("language").onchange = () => store.set("language", $("language").value);
 // The server closes the previous mode's connection, so its reply stops here.
 $("guides").onchange = () => { store.set("guide", guide()); interrupt(); connect(); };
 $("toggle-settings").onclick = () => $("app").classList.toggle("settings-open");
@@ -354,17 +317,55 @@ $("form").onsubmit = (e) => {
   bubble.className = "user";
   bubble.textContent = text;
   $("thread").append(bubble);
-  pending.push(performance.now());
-  send({ type: "say", text, reply: source === "live" ? "live" : "scripted", reply_text: $("script-text").value, guide: guide(),
-         voice_id: $("voice").value, system_prompt: $("prompt").value,
-         conversation_context: $("conversation-context").value });
+  const request = { type: "say", text, reply: source === "live" ? "live" : "scripted", reply_text: $("script-text").value, guide: guide(),
+                    voice_id: $("voice").value, system_prompt: $("prompt").value,
+                    conversation_context: $("conversation-context").value };
+  if (source === "scripted" && $("language").value) translateAndSay(request, $("language").value);
+  else say(request);
   if (source === "live") $("text").value = "";
   autosize();
   scrollDown();
 };
+function say(request) {
+  pending.push(performance.now());
+  send(request);
+}
 $("stop").onclick = interrupt;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") interrupt(); });
 const scrollDown = () => $("messages").scrollTo({ top: $("messages").scrollHeight, behavior: "smooth" });
+
+// ---- Translation ----
+// Translate a scripted reply, then say it. The turn starts once the translation
+// is here, so its times compare with those of any other reply.
+let translating = null;         // the message waiting for its translation
+const translations = new Map(); // so sending the same reply again needs no LLM call
+function translateAndSay(request, language) {
+  const key = JSON.stringify([language, request.reply_text]);
+  if (translations.has(key)) return say({ ...request, reply_text: translations.get(key) });
+  const note = document.createElement("div");
+  note.className = "hint";
+  note.setAttribute("role", "status");
+  note.textContent = `Translating to ${OPTIONS.languages[language]}…`;
+  $("thread").append(note);
+  translating = { id: crypto.randomUUID(), request, key, note };
+  $("stop").hidden = false;
+  send({ type: "translate", id: translating.id, text: request.reply_text, language });
+}
+function translated(m) {
+  if (m.id !== translating?.id) return; // interrupted
+  const { request, key, note } = translating;
+  if (m.error) return endTranslation(m.error);
+  translations.set(key, m.text);
+  endTranslation();
+  note.remove();
+  say({ ...request, reply_text: m.text });
+}
+function endTranslation(message = "") {
+  if (!translating) return;
+  translating.note.textContent = message;
+  translating = null;
+  $("stop").hidden = true;
+}
 
 // ---- Audio ----
 function play(t, b64) {
@@ -428,6 +429,7 @@ function finishIfPlayed(t) {
 
 // Barge-in: stop playback first, then tell the server how much was heard.
 function interrupt() {
+  endTranslation("Interrupted before the translation was ready.");
   const t = active;
   if (!t) return;
   t.heardSeconds = audio ? heardSeconds(t) : 0;
@@ -607,8 +609,8 @@ ws.onmessage = (event) => {
   render(t);
 };
 ws.onclose = () => {
-  $("send").disabled = $("translate").disabled = true;
-  if (translating !== null) translateStatus("");
+  endTranslation("Translation stopped.");
+  $("send").disabled = true;
   const t = newTurn(`closed-${Date.now()}`, guide());
   t.status = "error";
   t.error = "Lost the connection to the playground server. Restart it and reload the page.";
