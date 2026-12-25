@@ -33,13 +33,14 @@ A local web page for every guide: type to the agent, hear its reply, and interru
 ```bash
 cd playground
 python server.py   # then open http://localhost:8766
-python server.py --port 8766 --model-id inworld-tts-2 --llm-model openai/gpt-4.1-mini   # the options, with their defaults
+python server.py --port 8766 --model-id inworld-tts-2 --llm-model openai/gpt-4.1-mini --translation-model auto   # the options, with their defaults
 ```
 
 - **Voice**: any voice ID.
 - **Mode**: how the reply is sent, one per guide: [Base](./base/), [Client-side sentence segmentation](./client_segmentation/), or [Streaming tokens](./streaming_tokens/).
 - **Reply**: a scripted reply or a live LLM.
   - *Scripted* replies stream the same tokens every run, with an LLM's timing: a first token after about a third of a second, then 60 tokens a second. They cover a short answer, a long one to interrupt, [markup](#markup-in-replies), a phone number with Spanish conversation context, and two language tutors: Spanish for English speakers, and Japanese for Chinese speakers. The reply text is shown under the menu: edit it, or pick *Your own script*, to speak any text you write with the same timing. The page keeps your script in the browser.
+    - **Translate to**: pick a language and send a message, and the reply is translated, then spoken. The reply text stays as you wrote it, so you can switch languages and send again. TTS speaks text as written and doesn't translate it, so an LLM does, through the Inworld Router: `--translation-model` picks it, and the default, `auto`, leaves the choice to the Router. The translation is wrapped in a [language tag](#markup-in-replies), and steering instructions and `<verbatim>` codes are kept. The reply's times start once the translation is ready. Voices differ by language: pick one that suits the language you translate to. To offer another language, add its code to `LANGUAGES` in [`playground/translation.py`](./playground/translation.py). *Tenglish*, the everyday mix of Telugu and English, has no code of its own, so it has its own prompt and is spoken with the Telugu tag.
   - *Live LLM* streams from the Inworld Router's chat completions API with the same API key; `--llm-model` picks the model. Pick an agent, *Voice assistant*, *Spanish tutor* or *Japanese tutor (for Chinese speakers)*, and edit its system prompt in the sidebar. The prompts ask the LLM for [markup](#markup-in-replies).
 - **Interrupt**: press Esc, click Interrupt, or send another message. The page stops playback at once and reports how many seconds of the turn it played. The server cancels the turn's context and keeps only the words you heard in the LLM history. The reply shows what was heard, with the rest struck through.
 - **Replay** plays a reply again, or only what you heard of an interrupted one.
@@ -55,6 +56,8 @@ The server opens one TTS connection, for the chosen mode, when the page loads, s
 - How many syntheses the service ran, and a timeline of the LLM writing, TTS audio arriving and playback, with the first sentence, each completed synthesis and any interrupt marked. *Events* lists the same moments.
 
 To add a guide, subclass `Speaker` from [`base/base.py`](./base/base.py) as the other guides do: set `CREATE` for the context settings, override `send_text(turn, token)` and, if needed, `end_turn(turn)`, and add the module to `GUIDES` in `playground/server.py`.
+
+To run the translation tests, which make no API calls: `python -m unittest discover -s playground` from `websocket_guides/`.
 
 ## Markup in replies
 

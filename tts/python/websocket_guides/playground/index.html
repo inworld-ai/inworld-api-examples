@@ -158,6 +158,10 @@
           <label for="script-text">Reply text</label>
           <textarea id="script-text" spellcheck="false"></textarea>
         </div>
+        <div class="field">
+          <label for="language">Translate to</label>
+          <select id="language"><option value="">Don't translate</option></select>
+        </div>
         <p class="hint">The same tokens every run, with an LLM's timing. Edit the text to script your own reply.</p>
       </div>
       <div class="field">
@@ -214,6 +218,7 @@ for (const [name, g] of Object.entries(OPTIONS.guides)) {
 }
 for (const [name, s] of Object.entries(OPTIONS.scripts)) $("script").add(new Option(s.label, name));
 for (const [name, p] of Object.entries(OPTIONS.system_prompts)) $("preset").add(new Option(p.label, name));
+for (const [code, name] of Object.entries(OPTIONS.languages)) $("language").add(new Option(name, code));
 const preset = () => OPTIONS.system_prompts[$("preset").value];
 // Your own script keeps the edited reply and conversation context together.
 const OWN = "own";
@@ -227,6 +232,7 @@ let source = store.get("source") || "scripted";
 if (OPTIONS.system_prompts[store.get("preset")]) $("preset").value = store.get("preset");
 $("prompt").value = store.get("prompt") || preset().prompt;
 $("voice").value = store.get("voice") || "Sarah";
+$("language").value = OPTIONS.languages[store.get("language")] ? store.get("language") : "";
 
 const contextKey = () => `conversation-context:${source}:${$(source === "live" ? "preset" : "script").value}`;
 const defaultContext = () => (source === "live" ? preset() : OPTIONS.scripts[$("script").value]).conversation_context ?? "This is an English conversation.";
@@ -261,7 +267,7 @@ function setSource(value) {
   loadConversationContext();
   autosize();
 }
-document.querySelectorAll("[data-source]").forEach((b) => b.onclick = () => setSource(b.dataset.source));
+document.querySelectorAll("[data-source]").forEach((b) => b.onclick = () => { cancelTranslation(); setSource(b.dataset.source); });
 $("script").onchange = () => { store.set("script", $("script").value); setSource("scripted"); };
 // Editing either scripted field preserves both values as your own script.
 $("script-text").oninput = saveOwnScript;
@@ -278,6 +284,7 @@ const connect = () => send({ type: "connect", guide: guide() });
 $("send").disabled = true; // until the page's connection to the server is open
 ws.onopen = () => { $("send").disabled = false; connect(); };
 $("voice").oninput = () => store.set("voice", $("voice").value);
+$("language").onchange = () => { store.set("language", $("language").value); cancelTranslation(); };
 // The server closes the previous mode's connection, so its reply stops here.
 $("guides").onchange = () => { store.set("guide", guide()); interrupt(); connect(); };
 $("toggle-settings").onclick = () => $("app").classList.toggle("settings-open");
@@ -310,17 +317,60 @@ $("form").onsubmit = (e) => {
   bubble.className = "user";
   bubble.textContent = text;
   $("thread").append(bubble);
-  pending.push(performance.now());
-  send({ type: "say", text, reply: source === "live" ? "live" : "scripted", reply_text: $("script-text").value, guide: guide(),
-         voice_id: $("voice").value, system_prompt: $("prompt").value,
-         conversation_context: $("conversation-context").value });
+  const request = { type: "say", text, reply: source === "live" ? "live" : "scripted", reply_text: $("script-text").value, guide: guide(),
+                    voice_id: $("voice").value, system_prompt: $("prompt").value,
+                    conversation_context: $("conversation-context").value };
+  if (source === "scripted" && $("language").value) translateAndSay(request, $("language").value);
+  else say(request);
   if (source === "live") $("text").value = "";
   autosize();
   scrollDown();
 };
+function say(request) {
+  pending.push(performance.now());
+  send(request);
+}
 $("stop").onclick = interrupt;
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") interrupt(); });
 const scrollDown = () => $("messages").scrollTo({ top: $("messages").scrollHeight, behavior: "smooth" });
+
+// ---- Translation ----
+// Translate a scripted reply, then say it. The turn starts once the translation
+// is here, so its times compare with those of any other reply.
+let translating = null;         // the message waiting for its translation
+const translations = new Map(); // so sending the same reply again needs no LLM call
+function translateAndSay(request, language) {
+  const key = JSON.stringify([language, request.reply_text]);
+  if (translations.has(key)) return say({ ...request, reply_text: translations.get(key) });
+  const note = document.createElement("div");
+  note.className = "hint";
+  note.setAttribute("role", "status");
+  note.textContent = `Translating to ${OPTIONS.languages[language]}…`;
+  $("thread").append(note);
+  translating = { id: crypto.randomUUID(), request, key, note };
+  $("stop").hidden = false;
+  send({ type: "translate", id: translating.id, text: request.reply_text, language });
+}
+function translated(m) {
+  if (m.id !== translating?.id) return; // interrupted
+  const { request, key, note } = translating;
+  if (m.error) return endTranslation(m.error);
+  translations.set(key, m.text);
+  endTranslation();
+  note.remove();
+  say({ ...request, reply_text: m.text });
+}
+function endTranslation(message = "") {
+  if (!translating) return;
+  translating.note.textContent = message;
+  translating = null;
+  $("stop").hidden = true;
+}
+function cancelTranslation(message = "Translation cancelled.") {
+  if (!translating) return;
+  endTranslation(message);
+  send({ type: "cancel_translation" });
+}
 
 // ---- Audio ----
 function play(t, b64) {
@@ -384,6 +434,7 @@ function finishIfPlayed(t) {
 
 // Barge-in: stop playback first, then tell the server how much was heard.
 function interrupt() {
+  cancelTranslation("Interrupted before the translation was ready.");
   const t = active;
   if (!t) return;
   t.heardSeconds = audio ? heardSeconds(t) : 0;
@@ -533,6 +584,7 @@ setInterval(() => { if (active) render(active); }, 100);
 
 ws.onmessage = (event) => {
   const m = JSON.parse(event.data);
+  if (m.type === "translation") { translated(m); return; }
   if (m.type === "turn") { newTurn(m.turn, m.guide); scrollDown(); return; }
   const t = turns[m.turn];
   if (m.type === "error") {
@@ -562,6 +614,7 @@ ws.onmessage = (event) => {
   render(t);
 };
 ws.onclose = () => {
+  endTranslation("Translation stopped.");
   $("send").disabled = true;
   const t = newTurn(`closed-${Date.now()}`, guide());
   t.status = "error";
