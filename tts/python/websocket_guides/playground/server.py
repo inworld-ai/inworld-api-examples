@@ -36,6 +36,7 @@ import base  # noqa: E402
 import client_segmentation  # noqa: E402
 import replies  # noqa: E402
 import streaming_tokens  # noqa: E402
+import translation  # noqa: E402
 
 # Each guide's Speaker is one way to send a reply; the page offers them as modes.
 GUIDES = {
@@ -167,6 +168,15 @@ async def conversation(browser, args, api_key: str):
             if record is not None:
                 remember(record, turn.heard(turn.audio_seconds))
 
+    async def translate(request: dict):
+        """Translate the scripted reply; the page puts the result in its text box."""
+        try:
+            text = await asyncio.to_thread(translation.translate, request.get("text", ""),
+                                           request.get("language", ""), api_key, args.llm_model)
+            await send({"type": "translation", "text": text})
+        except Exception as e:
+            await send({"type": "translation", "error": f"Translation failed: {e}"})
+
     def remember(record: dict, text: str):
         """Keep the reply in the history as far as the user heard it."""
         if text and record["chat_generation"] == chat_generation:
@@ -185,6 +195,8 @@ async def conversation(browser, args, api_key: str):
             # The page asks to connect when it loads and whenever the mode
             # changes, so no reply waits for a handshake.
             keep(asyncio.create_task(connect(request) if request["type"] == "connect" else speak(request)))
+        elif request["type"] == "translate":
+            keep(asyncio.create_task(translate(request)))
         elif request["type"] == "interrupt":
             # The page has already stopped playback; it reports how much of
             # the turn's audio was heard.
@@ -226,7 +238,7 @@ async def main():
     parser.add_argument("--port", type=int, default=8766)
     parser.add_argument("--model-id", default="inworld-tts-2", help="TTS model (default: inworld-tts-2)")
     parser.add_argument("--llm-model", default=replies.DEFAULT_LLM_MODEL,
-                        help=f"LLM for live replies, through the Inworld Router (default: {replies.DEFAULT_LLM_MODEL})")
+                        help=f"LLM for live replies and translation, through the Inworld Router (default: {replies.DEFAULT_LLM_MODEL})")
     parser.add_argument("--tts-url", default=base.WEBSOCKET_URL, help="TTS WebSocket endpoint")
     args = parser.parse_args()
 
@@ -238,6 +250,7 @@ async def main():
     options = {
         "guides": {name: {"label": label, "summary": summary} for name, (label, summary, _) in GUIDES.items()},
         "scripts": replies.SCRIPTS,
+        "languages": translation.LANGUAGES,
         "llm_model": args.llm_model,
         "system_prompts": replies.SYSTEM_PROMPTS,
     }
