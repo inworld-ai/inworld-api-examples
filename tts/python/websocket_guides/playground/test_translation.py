@@ -6,7 +6,7 @@ import translation
 
 
 def answer(content, finish_reason="stop"):
-    response = Mock()
+    response = Mock(ok=True)
     response.json.return_value = {
         "choices": [{"message": {"content": content}, "finish_reason": finish_reason}]}
     return response
@@ -27,6 +27,13 @@ class TranslateTest(unittest.TestCase):
         self.assertEqual(body["model"], "test-model")
         self.assertIn("into Telugu", body["messages"][0]["content"])
         self.assertEqual(body["messages"][1], {"role": "user", "content": "Hello."})
+
+    def test_tenglish_has_its_own_prompt_and_the_telugu_tag(self):
+        result = self.translate("Your flight is on time.", "మీ flight on time ఉంది.", "tenglish")
+        self.assertEqual(result, '<lang lang="te-IN">మీ flight on time ఉంది.</lang>')
+        prompt = self.request.kwargs["json"]["messages"][0]["content"]
+        self.assertIn("into Tenglish", prompt)
+        self.assertNotIn("usual script", prompt)
 
     def test_replaces_the_original_language_tags(self):
         result = self.translate('<lang lang="en-US">The dog</lang> <lang lang="es-MX">corre.</lang>',
@@ -58,10 +65,15 @@ class TranslateTest(unittest.TestCase):
                     translation.translate(text, language, "test-key")
         post.assert_not_called()
 
-    def test_http_errors_reach_the_caller(self):
-        response = answer("Hola.")
-        response.raise_for_status.side_effect = translation.requests.HTTPError("401 Unauthorized")
-        with patch("translation.requests.post", return_value=response), self.assertRaises(translation.requests.HTTPError):
+    def test_drops_a_stray_leading_character_and_rejects_others(self):
+        self.assertEqual(self.translate("Hello.", "\ufffdనమస్కారం.", "te-IN"), '<lang lang="te-IN">నమస్కారం.</lang>')
+        with self.assertRaisesRegex(ValueError, "broken characters"):
+            self.translate("Hello.", "నమ\ufffdస్కారం.", "te-IN")
+
+    def test_http_errors_say_why(self):
+        response = Mock(ok=False, status_code=400, text='{"error": "unknown model"}')
+        with patch("translation.requests.post", return_value=response), \
+                self.assertRaisesRegex(ValueError, "HTTP 400: .*unknown model"):
             translation.translate("Hello.", "es-MX", "test-key")
 
 
