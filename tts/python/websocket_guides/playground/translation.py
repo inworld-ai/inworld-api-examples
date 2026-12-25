@@ -48,6 +48,12 @@ Reply with the translation only: no quotes around it, notes or alternatives."""
 
 LANG_TAG_RE = re.compile(r"</?lang\b[^>]*>", re.IGNORECASE)
 MARKUP_RE = re.compile(r"<verbatim>.*?</verbatim>|\[[^\]]*\]", re.IGNORECASE | re.DOTALL)
+MARKUP_OR_LANG_TAG_RE = re.compile(f"({MARKUP_RE.pattern})|{LANG_TAG_RE.pattern}", re.IGNORECASE | re.DOTALL)
+
+
+def strip_lang_tags(text: str) -> str:
+    """Remove language tags, except inside markup that must stay as written."""
+    return MARKUP_OR_LANG_TAG_RE.sub(lambda match: match[1] or "", text).strip()
 
 
 def translate(text: str, language: str, api_key: str, model: str = DEFAULT_MODEL) -> str:
@@ -56,7 +62,7 @@ def translate(text: str, language: str, api_key: str, model: str = DEFAULT_MODEL
     if language not in LANGUAGES:
         raise ValueError(f"unsupported language: {language}")
     # The result is all in one language, so the original's language tags go.
-    text = LANG_TAG_RE.sub("", text).strip()
+    text = strip_lang_tags(text)
     if not text:
         raise ValueError("there is no text to translate")
 
@@ -70,7 +76,7 @@ def translate(text: str, language: str, api_key: str, model: str = DEFAULT_MODEL
     if not response.ok:
         raise ValueError(f"HTTP {response.status_code}: {response.text[:300]}")
     choice = response.json()["choices"][0]
-    translation = LANG_TAG_RE.sub("", choice["message"].get("content") or "").strip()
+    translation = strip_lang_tags(choice["message"].get("content") or "")
     # Some models put a stray replacement character (U+FFFD) before the text.
     translation = translation.lstrip("\ufffd").strip()
     if "\ufffd" in translation:

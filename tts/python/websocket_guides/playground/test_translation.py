@@ -46,6 +46,12 @@ class TranslateTest(unittest.TestCase):
                                 "<verbatim>KX7Q2</verbatim> [whisper] está listo.")
         self.assertIn("<verbatim>KX7Q2</verbatim> [whisper]", result)
 
+    def test_keeps_language_tags_inside_verbatim(self):
+        code = '<verbatim><lang lang="en-US">A1</lang></verbatim>'
+        result = self.translate(f'<lang lang="en-US">Code {code}</lang>', f'<lang lang="es">Código {code}</lang>')
+        self.assertEqual(self.request.kwargs["json"]["messages"][1]["content"], f"Code {code}")
+        self.assertEqual(result, f'<lang lang="es-MX">Código {code}</lang>')
+
     def test_rejects_changed_or_missing_markup(self):
         for content in ("[susurra] Hola.", "Hola."):
             with self.subTest(content), self.assertRaisesRegex(ValueError, "markup"):

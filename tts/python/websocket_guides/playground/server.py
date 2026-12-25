@@ -55,6 +55,8 @@ async def conversation(browser, args, api_key: str):
     chat_generation = 0
     turns = {}  # turn id -> {"turn", "speaker", "text": the reply so far}
     trimming = set()  # interrupted turns still waiting for their timestamps
+    wanted_translation = None  # the id of the one the page is waiting for
+    translation_lock = asyncio.Lock()
 
     tasks = set()
 
@@ -171,12 +173,17 @@ async def conversation(browser, args, api_key: str):
     async def translate(request: dict):
         """Translate a scripted reply; the page then asks to say the result."""
         result = {"type": "translation", "id": request.get("id")}
-        try:
-            text = await asyncio.to_thread(translation.translate, request.get("text", ""),
-                                           request.get("language", ""), api_key, args.translation_model)
-            await send({**result, "text": text})
-        except Exception as e:
-            await send({**result, "error": f"Translation failed: {e}"})
+        # A request can't be stopped once sent, so send one at a time, and skip
+        # any that were cancelled or replaced while they waited.
+        async with translation_lock:
+            if request.get("id") != wanted_translation:
+                return
+            try:
+                text = await asyncio.to_thread(translation.translate, request.get("text", ""),
+                                               request.get("language", ""), api_key, args.translation_model)
+                await send({**result, "text": text})
+            except Exception as e:
+                await send({**result, "error": f"Translation failed: {e}"})
 
     def remember(record: dict, text: str):
         """Keep the reply in the history as far as the user heard it."""
@@ -197,7 +204,10 @@ async def conversation(browser, args, api_key: str):
             # changes, so no reply waits for a handshake.
             keep(asyncio.create_task(connect(request) if request["type"] == "connect" else speak(request)))
         elif request["type"] == "translate":
+            wanted_translation = request.get("id")
             keep(asyncio.create_task(translate(request)))
+        elif request["type"] == "cancel_translation":
+            wanted_translation = None
         elif request["type"] == "interrupt":
             # The page has already stopped playback; it reports how much of
             # the turn's audio was heard.
@@ -215,6 +225,7 @@ async def conversation(browser, args, api_key: str):
             chat_generation += 1
             del history[1:]
             turns.clear()
+    wanted_translation = None  # the page closed
     if current["speaker"] is not None:
         await current["speaker"].close()
 
